@@ -1,0 +1,239 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2822
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 // server.js\
+// All-in-one backend for Edu AI prototype\
+// Node 16+ recommended\
+\
+const express = require('express');\
+const fetch = require('node-fetch'); // v2\
+const bodyParser = require('body-parser');\
+const \{ v4: uuidv4 \} = require('uuid');\
+\
+const app = express();\
+app.use(bodyParser.json());\
+\
+const OPENAI_KEY = process.env.OPENAI_API_KEY;\
+if (!OPENAI_KEY) \{\
+  console.error("Missing OPENAI_API_KEY. Set env var and restart.");\
+  process.exit(1);\
+\}\
+\
+const OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions";\
+\
+async function callOpenAI(messages, max_tokens = 800) \{\
+  const resp = await fetch(OPENAI_CHAT_URL, \{\
+    method: "POST",\
+    headers: \{\
+      "Authorization": `Bearer $\{OPENAI_KEY\}`,\
+      "Content-Type": "application/json"\
+    \},\
+    body: JSON.stringify(\{\
+      model: "gpt-4o-mini",\
+      messages,\
+      max_tokens,\
+      temperature: 0.2\
+    \})\
+  \});\
+  const j = await resp.json();\
+  if (j.error) throw new Error(JSON.stringify(j.error));\
+  const content = j?.choices?.[0]?.message?.content ?? "";\
+  return content;\
+\}\
+\
+/* ---------- Endpoints ---------- */\
+\
+/* root */\
+app.get("/", (req, res) => \{\
+  res.send("\uc0\u9989  Edu AI Backend running. See README or use API endpoints.");\
+\});\
+\
+/* generate lesson */\
+app.post("/generate_lesson", async (req, res) => \{\
+  try \{\
+    const \{ topic \} = req.body;\
+    if (!topic) return res.status(400).json(\{ error: "Missing topic" \});\
+    const prompt = [\
+      \{ role: "system", content: "You are an expert teacher and curriculum designer." \},\
+      \{ role: "user", content:\
+        `Create a structured lesson plan for the topic "$\{topic\}". Return only JSON with keys:\
+\{"title":"", "summary":"(3-6 sentence summary)", "script":"(a 60-90s spoken script for a teacher/video)"\}`\
+      \}\
+    ];\
+    const txt = await callOpenAI(prompt, 700);\
+    let data;\
+    try \{ data = JSON.parse(txt); \}\
+    catch (e) \{ data = \{ title: `Lesson on $\{topic\}`, summary: txt.slice(0,800), script: txt.slice(0,1500)\}; \}\
+    res.json(data);\
+  \} catch (err) \{\
+    console.error(err);\
+    res.status(500).json(\{ error: String(err) \});\
+  \}\
+\});\
+\
+/* generate flashcards from summary */\
+app.post("/generate_flashcards", async (req, res) => \{\
+  try \{\
+    const \{ summary \} = req.body;\
+    if (!summary) return res.status(400).json(\{ error: "Missing summary" \});\
+    const prompt = [\
+      \{ role: "system", content: "You are an expert teacher building quick review flashcards."\},\
+      \{ role: "user", content:\
+        `Create 8 concise flashcards (question + short answer) from the following lesson summary. Return a JSON array of objects: [\{"question":"", "answer":""\}, ...] and nothing else.\\n\\nSummary:\\n$\{summary\}`\
+      \}\
+    ];\
+    const txt = await callOpenAI(prompt, 600);\
+    try \{\
+      const arr = JSON.parse(txt);\
+      return res.json(arr);\
+    \} catch \{\
+      // fallback: simple split\
+      const parts = summary.split('.').filter(Boolean).slice(0,8);\
+      const arr = parts.map((p,i)=>(\{ question: `Q$\{i+1\}: $\{p.trim()\}?`, answer: "Review the lesson details."\}));\
+      return res.json(arr);\
+    \}\
+  \} catch (err) \{ console.error(err); res.status(500).json(\{ error: String(err) \}); \}\
+\});\
+\
+/* create video (placeholder) */\
+app.post("/create_video", async (req, res) => \{\
+  // Placeholder \'97 in production wire to Replicate / Synthesia / Sora with API keys.\
+  const id = uuidv4();\
+  return res.json(\{ id, status: "queued", outputUrl: null, note: "Video provider not configured" \});\
+\});\
+\
+/* generate quiz for topic */\
+app.post("/generate_quiz", async (req, res) => \{\
+  try \{\
+    const \{ topic, count = 8 \} = req.body;\
+    if (!topic) return res.status(400).json(\{ error: "Missing topic" \});\
+    const prompt = [\
+      \{ role: "system", content: "You are an expert engineering instructor writing multiple-choice quizzes." \},\
+      \{ role: "user", content:\
+        `Create $\{count\} multiple-choice questions for the topic "$\{topic\}". Return a JSON array of objects like:\
+[\{"id":"", "question":"", "choices":["..."], "correctIndex":0, "difficulty":"easy|medium|hard", "topic":"subtopic"\}, ...]\
+Return JSON only.`\
+      \}\
+    ];\
+    const txt = await callOpenAI(prompt, 900);\
+    try \{\
+      const arr = JSON.parse(txt);\
+      return res.json(arr);\
+    \} catch (e) \{\
+      // fallback naive generator\
+      const arr = [];\
+      for (let i=0;i<count;i++)\{\
+        arr.push(\{\
+          id: uuidv4(),\
+          question: `$\{topic\} sample question $\{i+1\}`,\
+          choices: ["A","B","C","D"],\
+          correctIndex: 0,\
+          difficulty: (i%3===0?"easy":(i%3===1?"medium":"hard")),\
+          topic\
+        \});\
+      \}\
+      return res.json(arr);\
+    \}\
+  \} catch (err) \{ console.error(err); res.status(500).json(\{ error: String(err) \}); \}\
+\});\
+\
+/* evaluate quiz and produce feedback */\
+app.post("/evaluate_quiz", async (req, res) => \{\
+  try \{\
+    const \{ quizId, answers \} = req.body;\
+    if (!answers) return res.status(400).json(\{ error: "Missing answers array" \});\
+    // answers: [\{ questionId, selectedIndex, correctIndex, difficulty, topic \}]\
+    const summary = answers.map(a=>`Q:$\{a.questionId\} topic:$\{a.topic\} diff:$\{a.difficulty\} sel:$\{a.selectedIndex\} correct:$\{a.correctIndex\}`).join("\\n");\
+    const prompt = [\
+      \{ role: "system", content: "You are an empathetic tutor that analyzes student quiz attempts and suggests targeted remediation." \},\
+      \{ role: "user", content:\
+        `Given the following quiz attempt lines (questionId, topic, difficulty, selected index, correct index):\
+$\{summary\}\
+Return ONLY JSON with keys:\
+\{\
+  "quizId": "...",\
+  "total": N,\
+  "correct": N,\
+  "scorePercent": 0-1,\
+  "feedback": [\{"questionId":"", "correct": true/false, "explanation":"", "tip":""\}],\
+  "weakTopics": ["topic1","topic2"],\
+  "recommendedActions": [\{"type":"assign_lessons|assign_flashcards|add_harder_question|schedule_review","payload":""\}]\
+\}`\
+      \}\
+    ];\
+    const txt = await callOpenAI(prompt, 1000);\
+    try \{\
+      const obj = JSON.parse(txt);\
+      return res.json(obj);\
+    \} catch \{\
+      // fallback: simple compute\
+      const total = answers.length;\
+      const correct = answers.filter(a => a.selectedIndex === a.correctIndex).length;\
+      const feedback = answers.map(a => (\{\
+        questionId: a.questionId,\
+        correct: a.selectedIndex === a.correctIndex,\
+        explanation: a.selectedIndex === a.correctIndex ? "Correct \'97 good job." : "Incorrect \'97 review the related concept.",\
+        tip: a.selectedIndex === a.correctIndex ? "Try a harder question." : "Revisit fundamentals and try 2 worked examples."\
+      \}));\
+      // compute weak topics: topics with >40% wrong\
+      const topicStats = \{\};\
+      answers.forEach(a=>\{\
+        topicStats[a.topic] = topicStats[a.topic] || \{ total:0, wrong:0 \};\
+        topicStats[a.topic].total++;\
+        if (a.selectedIndex !== a.correctIndex) topicStats[a.topic].wrong++;\
+      \});\
+      const weakTopics = Object.keys(topicStats).filter(t => topicStats[t].wrong / topicStats[t].total >= 0.4);\
+      const recommendedActions = weakTopics.map(t=>(\{ type: "assign_lessons", payload: `Lesson on $\{t\}` \}));\
+      return res.json(\{ quizId: quizId || uuidv4(), total, correct, scorePercent: correct/total, feedback, weakTopics, recommendedActions \});\
+    \}\
+  \} catch (err) \{ console.error(err); res.status(500).json(\{ error: String(err) \}); \}\
+\});\
+\
+/* generate an adaptive question */\
+app.post("/generate_adaptive_question", async (req, res) => \{\
+  try \{\
+    const \{ topic, difficulty = "medium", focus = "" \} = req.body;\
+    const prompt = [\
+      \{ role: "system", content: "You are an adaptive question generator." \},\
+      \{ role: "user", content:\
+        `Create a single multiple-choice question for topic "$\{topic\}". Difficulty: "$\{difficulty\}". Focus: "$\{focus\}". Return a JSON object: \{"id":"", "question":"", "choices":["..."], "correctIndex":0, "difficulty": "$\{difficulty\}" \} ONLY JSON.`\
+      \}\
+    ];\
+    const txt = await callOpenAI(prompt, 400);\
+    try \{\
+      const obj = JSON.parse(txt);\
+      return res.json(obj);\
+    \} catch \{\
+      return res.json(\{ id: uuidv4(), question:`$\{topic\} adaptive question`, choices:["A","B","C","D"], correctIndex:0, difficulty\});\
+    \}\
+  \} catch (err) \{ console.error(err); res.status(500).json(\{ error: String(err) \}); \}\
+\});\
+\
+/* suggest resources: lessons, flashcards, mindmap */\
+app.post("/suggest_resources", async (req, res) => \{\
+  try \{\
+    const \{ subject, level = "undergraduate" \} = req.body;\
+    const prompt = [\
+      \{ role: "system", content: "You are an expert curriculum designer for engineering subjects." \},\
+      \{ role: "user", content:\
+        `For $\{level\} students in "$\{subject\}", return JSON:\
+\{ "lessons":[\{"title":"","summary":"","script":""\}], "flashcards":[\{"question":"","answer":""\}], "mindmap":[\{"id":"","title":"","description":"","children":[""]\}] \}\
+Return JSON only.`\
+      \}\
+    ];\
+    const txt = await callOpenAI(prompt, 1200);\
+    try \{ const obj = JSON.parse(txt); return res.json(obj); \}\
+    catch \{ return res.json(\{ lessons:[], flashcards:[], mindmap:[] \}); \}\
+  \} catch (err) \{ console.error(err); res.status(500).json(\{ error: String(err) \}); \}\
+\});\
+\
+/* start server */\
+const PORT = process.env.PORT || 3000;\
+app.listen(PORT, () => \{\
+  console.log(`\uc0\u55357 \u56960  Edu AI backend listening on port $\{PORT\}`);\
+\});\
+}

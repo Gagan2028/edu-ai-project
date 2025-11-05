@@ -1,0 +1,172 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2822
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 <!doctype html>\
+<html>\
+<head>\
+  <meta charset="utf-8"/>\
+  <title>Edu AI Prototype</title>\
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>\
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>\
+  <style>body\{background:#0f1724;color:#e6eef8\} .card\{background:#0b1220;border:1px solid #1f2a44\}</style>\
+</head>\
+<body class="p-3">\
+  <div class="container">\
+    <h2 class="mb-3">Edu AI \'97 Demo Prototype</h2>\
+\
+    <div class="card p-3 mb-3">\
+      <h5>Generate Lesson & Flashcards</h5>\
+      <div class="mb-2">\
+        <input id="topicInput" class="form-control" placeholder="Topic (e.g., Photosynthesis or Signals & Systems)" />\
+      </div>\
+      <div class="mb-2">\
+        <button id="genLessonBtn" class="btn btn-primary">Generate Lesson</button>\
+        <button id="genFlashBtn" class="btn btn-secondary">Generate Flashcards (from lesson)</button>\
+      </div>\
+      <div id="lessonArea" class="mt-3"></div>\
+    </div>\
+\
+    <div class="card p-3 mb-3">\
+      <h5>Quiz (auto generate & take)</h5>\
+      <div class="mb-2">\
+        <input id="quizTopic" class="form-control" placeholder="Quiz Topic" />\
+      </div>\
+      <div class="mb-2">\
+        <button id="genQuizBtn" class="btn btn-success">Generate Quiz</button>\
+        <button id="submitQuizBtn" class="btn btn-warning" disabled>Submit Answers</button>\
+      </div>\
+      <div id="quizArea" class="mt-3"></div>\
+    </div>\
+\
+    <div class="card p-3 mb-3">\
+      <h5>Adaptive Tools & Suggestions</h5>\
+      <div class="mb-2">\
+        <input id="suggestSubject" class="form-control" placeholder="Subject for suggestions (e.g., Control Systems)" />\
+      </div>\
+      <div>\
+        <button id="suggestBtn" class="btn btn-info">Get Lessons/Flashcards/Mindmap</button>\
+      </div>\
+      <div id="suggestArea" class="mt-3"></div>\
+    </div>\
+\
+    <div class="card p-3 mb-3">\
+      <small>Backend URL: <input id="backendUrl" class="form-control form-control-sm" placeholder="http://localhost:3000 or your deployed URL" value="http://localhost:3000"/></small>\
+    </div>\
+\
+  </div>\
+\
+<script>\
+const $ = selector => document.querySelector(selector);\
+const backendInput = $('#backendUrl');\
+\
+function backend() \{\
+  return backendInput.value.replace(/\\/$/, '');\
+\}\
+\
+function show(container, html) \{ container.innerHTML = html; \}\
+\
+async function post(path, body)\{\
+  const url = backend() + path;\
+  const res = await fetch(url, \{ method:'POST', headers:\{'Content-Type':'application/json'\}, body: JSON.stringify(body) \});\
+  if (!res.ok) \{\
+    const t = await res.text();\
+    throw new Error(t || res.statusText);\
+  \}\
+  return res.json();\
+\}\
+\
+/* Lesson generation */\
+$('#genLessonBtn').addEventListener('click', async ()=> \{\
+  const topic = $('#topicInput').value.trim();\
+  if (!topic) return alert('Enter topic');\
+  show($('#lessonArea'), '<div class="text-muted">Generating lesson\'85</div>');\
+  try \{\
+    const data = await post('/generate_lesson', \{ topic \});\
+    show($('#lessonArea'), `<h6>$\{escapeHtml(data.title)\}</h6><p>$\{escapeHtml(data.summary)\}</p><pre style="white-space:pre-wrap">$\{escapeHtml(data.script)\}</pre>`);\
+  \} catch (e) \{ show($('#lessonArea'), `<div class="text-danger">Error: $\{e.message\}</div>`); \}\
+\});\
+\
+$('#genFlashBtn').addEventListener('click', async ()=> \{\
+  const summaryEl = $('#lessonArea');\
+  const topic = $('#topicInput').value.trim();\
+  if (!topic) return alert('Enter topic');\
+  const summary = summaryEl.innerText || topic;\
+  show($('#lessonArea'), '<div class="text-muted">Generating flashcards\'85</div>');\
+  try \{\
+    const arr = await post('/generate_flashcards', \{ summary \});\
+    show($('#lessonArea'), '<h6>Flashcards</h6>' + arr.map(fc=>`<div class="mb-2"><strong>$\{escapeHtml(fc.question)\}</strong><div>$\{escapeHtml(fc.answer)\}</div></div>`).join(''));\
+  \} catch (e) \{ show($('#lessonArea'), `<div class="text-danger">Error: $\{e.message\}</div>`); \}\
+\});\
+\
+/* Quiz generation & taking */\
+let currentQuiz = [];\
+\
+$('#genQuizBtn').addEventListener('click', async ()=> \{\
+  const topic = $('#quizTopic').value.trim();\
+  if (!topic) return alert('Enter quiz topic');\
+  show($('#quizArea'), '<div class="text-muted">Generating quiz\'85</div>');\
+  try \{\
+    const arr = await post('/generate_quiz', \{ topic, count: 6 \});\
+    currentQuiz = arr;\
+    renderQuiz(arr);\
+    $('#submitQuizBtn').disabled = false;\
+  \} catch (e) \{\
+    show($('#quizArea'), `<div class="text-danger">Error: $\{e.message\}</div>`);\
+  \}\
+\});\
+\
+function renderQuiz(questions)\{\
+  const html = questions.map((q,qi)=>`\
+    <div class="mb-3 p-2" style="background:#071022;border-radius:6px;">\
+      <strong>[$\{q.difficulty\}] $\{escapeHtml(q.question)\}</strong>\
+      <div class="mt-2">\
+        $\{q.choices.map((c,ci)=>`<div><input type="radio" name="q$\{qi\}" data-q="$\{q.id\}" value="$\{ci\}" id="q$\{qi\}c$\{ci\}"> <label for="q$\{qi\}c$\{ci\}">$\{escapeHtml(c)\}</label></div>`).join('')\}\
+      </div>\
+    </div>\
+  `).join('');\
+  show($('#quizArea'), html);\
+\}\
+\
+$('#submitQuizBtn').addEventListener('click', async ()=> \{\
+  const radios = Array.from(document.querySelectorAll('#quizArea input[type=radio]'));\
+  if (!currentQuiz.length) return alert('No quiz loaded');\
+  const answers = currentQuiz.map(q=>\{\
+    const sel = radios.find(r=>r.dataset.q === q.id && r.checked);\
+    return \{ questionId: q.id, selectedIndex: sel ? Number(sel.value) : -1, correctIndex: q.correctIndex, difficulty: q.difficulty, topic: q.topic \};\
+  \});\
+  show($('#quizArea'), '<div class="text-muted">Evaluating quiz\'85</div>');\
+  try \{\
+    const result = await post('/evaluate_quiz', \{ quizId: Date.now().toString(), answers \});\
+    // Display\
+    const fbHtml = (result.feedback||[]).map(f=>`<div class="mb-2"><strong>Q $\{escapeHtml(f.questionId)\} \'97 $\{f.correct ? 'Correct' : 'Incorrect'\}</strong><div>$\{escapeHtml(f.explanation)\}</div><div><em>Tip: $\{escapeHtml(f.tip)\}</em></div></div>`).join('');\
+    show($('#quizArea'), `<h5>Score: $\{result.correct\} / $\{result.total\} ($\{Math.round(result.scorePercent*100)\}%)</h5><h6>Weak topics: $\{(result.weakTopics||[]).join(', ')\}</h6>$\{fbHtml\}`);\
+    $('#submitQuizBtn').disabled = true;\
+  \} catch (e) \{\
+    show($('#quizArea'), `<div class="text-danger">Error: $\{e.message\}</div>`);\
+  \}\
+\});\
+\
+/* Suggestions */\
+$('#suggestBtn').addEventListener('click', async ()=> \{\
+  const subject = $('#suggestSubject').value.trim();\
+  if (!subject) return alert('Enter subject');\
+  show($('#suggestArea'), '<div class="text-muted">Generating suggestions\'85</div>');\
+  try \{\
+    const obj = await post('/suggest_resources', \{ subject, level: 'undergraduate' \});\
+    const lessonsHtml = (obj.lessons||[]).map(l=>`<div><strong>$\{escapeHtml(l.title)\}</strong><p>$\{escapeHtml(l.summary)\}</p></div>`).join('');\
+    const flashHtml = (obj.flashcards||[]).map(f=>`<div><strong>$\{escapeHtml(f.question)\}</strong><div>$\{escapeHtml(f.answer)\}</div></div>`).join('');\
+    const mindHtml = (obj.mindmap||[]).map(m=>`<div><strong>$\{escapeHtml(m.title)\}</strong><div>$\{escapeHtml(m.description)\}</div></div>`).join('');\
+    show($('#suggestArea'), `<h6>Lessons</h6>$\{lessonsHtml\}<h6>Flashcards</h6>$\{flashHtml\}<h6>Mindmap</h6>$\{mindHtml\}`);\
+  \} catch (e) \{ show($('#suggestArea'), `<div class="text-danger">Error: $\{e.message\}</div>`); \}\
+\});\
+\
+/* small helper: escape html */\
+function escapeHtml(s)\{ if (!s && s!==0) return ''; return s.toString().replace(/[&<>"']/g, (m)=>(\{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'\}[m])); \}\
+</script>\
+</body>\
+</html>\
+}
